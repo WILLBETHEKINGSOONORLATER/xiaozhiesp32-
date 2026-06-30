@@ -1,0 +1,316 @@
+# xiaozhi-esp32 国内开发者完整搭建指南
+
+> **目标读者**：国内网络环境下无法顺畅访问 GitHub 的 ESP32 开发者
+> **适用硬件**：Waveshare ESP32-S3 Audio 开发板
+> 最后更新：2026-06-30
+
+---
+
+## 目录
+
+1. [Server 端下载与部署](#1-server-端下载与部署)
+2. [固件源码下载（含避坑）](#2-固件源码下载含避坑)
+3. [烧录详解](#3-烧录详解)
+4. [常见问题](#4-常见问题)
+
+---
+
+## 1. Server 端下载与部署
+
+### 1.1 获取源码
+
+**方案 A — 镜像加速克隆（推荐）**
+
+将 `github.com` 替换为 `ghfast.top/https://github.com`：
+
+```bash
+# 克隆 xiaozhi-server
+git clone https://ghfast.top/https://github.com/78/xiaozhi-server.git
+
+# 或者用 ghproxy
+git clone https://ghproxy.com/https://github.com/78/xiaozhi-server.git
+```
+
+**方案 B — 下载 ZIP 包**
+
+```bash
+# 用 wget 通过镜像下载
+wget https://ghfast.top/https://github.com/78/xiaozhi-server/archive/refs/heads/main.zip
+unzip main.zip
+mv xiaozhi-server-main xiaozhi-server
+```
+
+**方案 C — Gitee 镜像**（备选，可能不是最新）
+
+```bash
+git clone https://gitee.com/mirrors/xiaozhi-server.git
+```
+
+### 1.2 Python 环境准备
+
+**⚠️ 关键：必须使用 Python 3.11 或更低版本，不支持 Python 3.13！**
+
+```bash
+# 推荐用 conda 创建独立环境
+wget https://ghfast.top/https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
+bash Miniforge3-Linux-x86_64.sh
+
+# 创建 Python 3.11 环境
+conda create -n xiaozhi python=3.11 -y
+conda activate xiaozhi
+```
+
+### 1.3 安装依赖
+
+```bash
+cd xiaozhi-server
+
+# 安装核心依赖（如果国内 pip 慢，加 -i 镜像源）
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# 如果缺少某些库，逐个补装
+pip install pyaudioop -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+### 1.4 配置文件
+
+**正确路径**：`data/.config.yaml`（相对于项目根目录）
+
+```bash
+cd xiaozhi-server
+mkdir -p data
+```
+
+`.config.yaml` 是**增量覆盖**文件，不需要写完整配置，只需要写你要修改的部分（prompt、LLM、TTS 等），具体字段参考官方文档配置即可。
+
+> **原理**：`config.yaml` 是完整的默认配置，`data/.config.yaml` 会合并覆盖前者。所以只需要写你要改的部分。
+
+### 1.5 启动服务
+
+```bash
+# 前台启动（调试用）
+cd xiaozhi-server
+python app.py
+
+# 后台启动（生产用）
+nohup python app.py > server.log 2>&1 &
+```
+
+### 1.6 配网
+
+手机微信搜索小程序 **"小智"**，让设备连接 Wi-Fi 到你的服务器。
+
+---
+
+## 2. 固件源码下载（含避坑）
+
+### 2.1 获取源码
+
+这是**最大的坑**，国内开发者要特别注意：
+
+```bash
+# ✅ 正确方式：用镜像 clone（推荐）
+git clone --recursive https://ghfast.top/https://github.com/78/xiaozhi-esp32.git
+
+# 或者用 ghproxy
+git clone --recursive https://ghproxy.com/https://github.com/78/xiaozhi-esp32.git
+```
+
+### 2.2 ⚠️ 为什么不能直接下载 ZIP？
+
+从 GitHub 网页直接点 **Download ZIP** 得到的压缩包 **不包含子模块（submodules）**，缺少核心组件，编译必定报错。
+
+**如果已经下载了 ZIP，手动修复子模块：**
+
+```bash
+cd xiaozhi-esp32
+git init
+git remote add origin https://ghfast.top/https://github.com/78/xiaozhi-esp32.git
+git fetch origin
+git checkout main
+
+# 单独拉子模块
+git submodule update --init --recursive
+```
+
+### 2.3 Gitee 镜像的隐患
+
+Gitee 上的 xiaozhi-esp32 镜像可能不是最新版，某些组件（如 `esp-box`、`esp-adf` 等）可能已下架或版本过旧。
+
+**如果不确定，就用 ghfast.top 从 GitHub 直接拉最新版。**
+
+### 2.4 安装 ESP-IDF
+
+ESP-IDF 是整个编译环境的基础。
+
+```bash
+# 下载 ESP-IDF v5.5.2（推荐版本）
+# 方式一：镜像下载
+wget https://ghfast.top/https://github.com/espressif/esp-idf/archive/refs/tags/v5.5.2.zip
+unzip v5.5.2.zip -d ~/
+mv ~/esp-idf-5.5.2 ~/esp-idf-v5.5.2
+
+# 方式二：直接 git clone（国内建议先试镜像，失败则用 ghfast）
+git clone --recursive https://ghfast.top/https://github.com/espressif/esp-idf.git -b v5.5.2 ~/esp-idf-v5.5.2
+
+# 安装工具链
+cd ~/esp-idf-v5.5.2
+./install.sh esp32s3
+```
+
+**国内加速技巧**：
+
+如果 `./install.sh` 下载工具链极慢，可以修改 `tools/idf_tools.py` 里把 `dl.espressif.com` 换成 `dl.espressif.com` 的国内 CDN：
+
+```bash
+# 或直接使用 espressif 国内镜像
+export IDF_GITHUB_ASSETS="dl.espressif.com"
+```
+
+**设置环境变量**：
+
+```bash
+# 每次编译前都要 source
+. ~/esp-idf-v5.5.2/export.sh
+
+# 或者写入 ~/.bashrc 自动加载
+echo ". ~/esp-idf-v5.5.2/export.sh" >> ~/.bashrc
+```
+
+---
+
+## 3. 烧录详解
+
+### 3.1 前期准备
+
+你需要：
+
+| 物品 | 说明 |
+|------|------|
+| 开发板 | Waveshare ESP32-S3 Audio |
+| USB 数据线 | 注意：数据线！不是仅充电线 |
+| ESP-IDF 环境 | 已通过 `export.sh` 加载 |
+| xiaozhi-esp32 源码 | 已下载（含子模块） |
+
+### 3.2 编译步骤
+
+```bash
+# 1. 进入源码目录
+cd xiaozhi-esp32
+
+# 2. 设置目标芯片（s3 是 esp32s3 的简称）
+idf.py set-target esp32s3
+
+# 3. 菜单配置
+idf.py menuconfig
+```
+
+**在 menuconfig 中需要设置：**
+
+- **Board configuration** → 选择 `Waveshare ESP32-S3 Audio`
+- **Wi-Fi 配置**：暂时不用填，配网时会通过小程序设置
+- **WebSocket URL** → 填入你的服务器地址：`ws://你的服务器IP:8000`（或 wss:// 如果有域名证书）
+
+**保存退出**（按 `S` → `Enter` → `Q`）。
+
+### 3.3 编译
+
+```bash
+idf.py build
+```
+
+第一次编译会下载大量依赖，时长取决于网络，约 5-15 分钟。
+
+**如果卡在某处很久**，检查网络是否通畅，必要时设置代理环境变量：
+
+```bash
+export http_proxy=http://127.0.0.1:你的代理端口
+export https_proxy=http://127.0.0.1:你的代理端口
+```
+
+### 3.4 常见编译错误与解决
+
+| 错误 | 原因 | 解决 |
+|------|------|------|
+| `generated_assets.bin: No such file or directory` | 之前的编译缓存脏了 | `idf.py fullclean` 然后重新 `idf.py build` |
+| `TCA9554` 初始化失败 | 板型不完全匹配 | menuconfig 尝试其他相近板型，或检查接线 |
+| `Component xxx not found` | 子模块缺失 | `git submodule update --init --recursive` |
+| `IDF version mismatch` | ESP-IDF 版本不对 | 确认用的是 v5.5.2 |
+
+### 3.5 烧录
+
+```bash
+# 先确认设备端口
+ls /dev/cu.usbmodem*  # macOS
+ls /dev/ttyUSB*        # Linux
+
+# 烧录固件（端口替换为你实际检测到的）
+idf.py -p /dev/cu.usbmodemXXXX flash
+
+# 烧录成功后会看到 "Hash of data verified" 等字样
+```
+
+### 3.6 监控日志
+
+```bash
+idf.py -p /dev/cu.usbmodemXXXX monitor
+
+# 退出监控：Ctrl + ]
+```
+
+### 3.7 可选：修改代码实现激活后自动连语音
+
+默认设备激活后需要按按键或说唤醒词才能开始对话。如果你想让设备激活后**自动连接语音通道**：
+
+编辑 `main/application.cc`，找到 `HandleActivationDoneEvent` 函数，在其中添加：
+
+```cpp
+void Application::HandleActivationDoneEvent()
+{
+    // ... 原有代码 ...
+    ToggleChatState();  // ← 添加这一行，激活后自动连语音
+}
+```
+
+然后重新编译烧录：
+
+```bash
+idf.py fullclean
+idf.py build
+idf.py -p /dev/cu.usbmodemXXXX flash
+```
+
+### 3.8 配网流程
+
+1. 长按开发板上的 **BOOT** 按钮（约 3 秒）
+2. 设备进入配网模式
+3. 打开微信小程序 **"小智"**
+4. 小程序会发现设备，按提示输入 Wi-Fi 密码和服务器地址
+5. 配网成功后设备自动连接服务器
+
+---
+
+## 4. 常见问题
+
+**Q：编译总是失败怎么办？**
+A：先 `idf.py fullclean` 清理缓存，然后重新 `idf.py build`。如果还不行，确认子模块完整。
+
+**Q：服务器报 pyaudioop 缺失**
+A：你的 Python 版本是 3.13，pyaudioop 在 3.13 被移除。用 conda 创建 Python 3.11 环境。
+
+**Q：设备连上服务器但没有声音**
+A：检查 TTS 配置是否正确。
+
+**Q：国内服务器 ping 不通 github.com 怎么办？**
+A：所有 git clone / wget 操作都用 `ghfast.top` 或 `ghproxy.com` 做前缀。
+
+---
+
+## 资源汇总
+
+| 资源 | 原始链接 | 国内镜像/替代 |
+|------|----------|-------------|
+| xiaozhi-esp32 固件源码 | `github.com/78/xiaozhi-esp32` | `ghfast.top/https://github.com/78/xiaozhi-esp32` |
+| xiaozhi-server 后端 | `github.com/78/xiaozhi-server` | `ghfast.top/https://github.com/78/xiaozhi-server` |
+| ESP-IDF v5.5.2 | `github.com/espressif/esp-idf` | `ghfast.top/https://github.com/espressif/esp-idf` |
+| Python 依赖 | PyPI 官方源 | `pypi.tuna.tsinghua.edu.cn/simple` |
